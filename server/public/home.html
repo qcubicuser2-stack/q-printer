@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q-Printer by Q-CUBIC</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="wrap">
+  <h1>Q-Printer</h1>
+  <div class="sub">Self-service printing for your shop. Customers scan your QR, upload, pay to your own UPI, and it prints automatically. No payment gateway fees.</div>
+
+  <div class="card">
+    <div class="tabs">
+      <div class="opt on" id="tLogin">Log in</div>
+      <div class="opt" id="tSignup">New shop</div>
+    </div>
+
+    <form id="login">
+      <label>Email</label><input type="email" name="email" required>
+      <label>Password</label><input type="password" name="password" required>
+      <button class="btn">Log in</button>
+    </form>
+
+    <form id="signup" class="hidden">
+      <label>Shop name</label><input type="text" name="name" required placeholder="Sri Ganesh Xerox">
+      <label>Shop link (small letters, no spaces)</label><input type="text" name="slug" required placeholder="ganesh-xerox">
+      <div class="note" id="slugPreview"></div>
+      <label>Email</label><input type="email" name="email" required>
+      <label>Password</label><input type="password" name="password" required minlength="6">
+      <button class="btn">Create shop</button>
+    </form>
+    <div class="err" id="err"></div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+fetch('/api/me').then(r => { if (r.ok) location.href = '/dashboard'; });
+function tab(login) {
+  $('tLogin').classList.toggle('on', login); $('tSignup').classList.toggle('on', !login);
+  $('login').classList.toggle('hidden', !login); $('signup').classList.toggle('hidden', login); $('err').textContent = '';
+}
+$('tLogin').onclick = () => tab(true);
+$('tSignup').onclick = () => tab(false);
+$('signup').slug.oninput = e => {
+  e.target.value = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+  $('slugPreview').textContent = 'Customers will open: ' + location.origin + '/s/' + e.target.value;
+};
+async function send(url, form) {
+  $('err').textContent = '';
+  const r = await fetch(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+  const d = await r.json();
+  if (!r.ok) { $('err').textContent = d.error; return; }
+  location.href = '/dashboard';
+}
+$('login').onsubmit = e => { e.preventDefault(); send('/api/login', e.target); };
+$('signup').onsubmit = e => { e.preventDefault(); send('/api/signup', e.target); };
+</script>
+</body>
+</html>

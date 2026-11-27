@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q-Printer, My Shop</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="wrap wide">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <h1 id="title">My Shop</h1>
+    <button class="btn ghost small" id="logout">Log out</button>
+  </div>
+  <div class="sub">Q-Printer dashboard</div>
+  <div id="setupWarn" class="warn hidden"></div>
+
+  <div class="grid">
+    <div class="card"><div>Paid orders today</div><div class="stat" id="tCount">0</div></div>
+    <div class="card"><div>Collected today</div><div class="stat" id="tTotal">&#8377;0</div></div>
+    <div class="card">
+      <div><span class="dot" id="pcDot"></span>PC print software <b id="pcTxt"></b></div>
+      <div style="margin-top:8px"><span class="dot" id="phDot"></span>Phone payment app <b id="phTxt"></b></div>
+      <div class="note">Customers can pay only when both are online.</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card center">
+      <h2>Your shop QR</h2>
+      <img id="qr" width="190" height="190" alt="Shop QR code"><br>
+      <a id="qrDl" download="q-printer-qr.png" class="btn small ghost" style="margin-top:8px">Download QR to print</a>
+      <div class="note">Stick it near the printer. Customer link:<br><code id="shopUrl"></code></div>
+    </div>
+
+    <div class="card">
+      <h2>Payment and prices</h2>
+      <form id="settings">
+        <label>Shop name</label><input type="text" name="name">
+        <label>Your UPI ID (money comes directly to you)</label><input type="text" name="upiId" placeholder="myshop@ybl">
+        <label>Name shown in UPI app</label><input type="text" name="payeeName">
+        <div class="row" style="margin:0">
+          <div style="flex:1"><label>B&amp;W price / page (&#8377;)</label><input type="number" step="0.5" min="0.5" name="priceBw"></div>
+          <div style="flex:1"><label>Colour price / page (&#8377;)</label><input type="number" step="0.5" min="0.5" name="priceColor"></div>
+        </div>
+        <label>Max copies per order</label><input type="number" min="1" max="500" name="maxCopies">
+        <label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px"><input type="checkbox" name="manualConfirm" style="margin-top:3px">
+          <span>I will confirm payments myself (use this if the phone app is not installed yet). Orders wait for you to press "Mark paid".</span></label>
+        <button class="btn">Save</button>
+        <div id="sMsg" class="note"></div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Connect your devices</h2>
+      <div class="note" style="margin-top:0">Server address (same for both):</div>
+      <code id="serverUrl"></code>
+      <div class="note">PC key, paste into Q-Printer PC software:</div>
+      <code id="pcKey"></code> <button class="btn ghost small" data-key="pc">New key</button>
+      <div class="note">Phone key, paste into Q-Printer Pay Check app:</div>
+      <code id="phoneKey"></code> <button class="btn ghost small" data-key="phone">New key</button>
+      <div class="note">Keep these keys private. Making a new key disconnects the old device.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Orders</h2>
+    <div style="overflow-x:auto">
+    <table class="jobs">
+      <thead><tr><th>Time</th><th>Code</th><th>File</th><th>Pages</th><th>Type</th><th>Copies</th><th>Pay</th><th>Status</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    </div>
+    <div class="note">If a customer paid but the phone app missed it, check your UPI app and press "Mark paid".</div>
+  </div>
+
+  <div class="card" id="unmatchedCard">
+    <h2>Payments received that did not match an order</h2>
+    <table class="jobs"><tbody id="unmatched"></tbody></table>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const label = { awaiting_payment: 'Waiting for payment', expired: 'Not paid (expired)', paid: 'Paid, sending to PC', printing: 'Printing', printed: 'Printed', print_failed: 'Print failed' };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let first = true, seenWaiting = new Set();
+function beep() { try { const a = new AudioContext(), o = a.createOscillator(); o.connect(a.destination); o.frequency.value = 880; o.start(); setTimeout(() => { o.stop(); a.close(); }, 400); } catch (e) {} }
+
+async function load() {
+  const r = await fetch('/api/me');
+  if (r.status === 401) return location.href = '/';
+  const d = await r.json(), s = d.shop;
+  $('title').textContent = s.name;
+  $('tCount').textContent = d.today.count;
+  $('tTotal').textContent = '₹' + d.today.total;
+  $('pcDot').classList.toggle('on', s.pcOnline); $('pcTxt').textContent = s.pcOnline ? 'online' : 'offline';
+  $('phDot').classList.toggle('on', s.phoneOnline); $('phTxt').textContent = s.phoneOnline ? 'online' : 'offline';
+  $('shopUrl').textContent = d.shopUrl;
+  $('serverUrl').textContent = d.serverUrl;
+  $('pcKey').textContent = s.pcKey;
+  $('phoneKey').textContent = s.phoneKey;
+  const warn = [];
+  if (!s.upiId) warn.push('Add your UPI ID below so customers can pay you.');
+  if (!s.pcOnline) warn.push('Start the Q-Printer PC software on the shop computer.');
+  if (!s.phoneOnline && !s.manualConfirm) warn.push('Open the Q-Printer Pay Check app on the phone that receives UPI payments.');
+  $('setupWarn').textContent = warn.join(' ');
+  $('setupWarn').classList.toggle('hidden', !warn.length);
+  if (first) {
+    const f = $('settings');
+    f.name.value = s.name; f.upiId.value = s.upiId; f.payeeName.value = s.payeeName;
+    f.priceBw.value = s.priceBw; f.priceColor.value = s.priceColor; f.maxCopies.value = s.maxCopies; f.manualConfirm.checked = s.manualConfirm;
+    $('qr').src = $('qrDl').href = '/api/me/qr.png?' + Date.now();
+    first = false;
+  }
+  const waiting = d.jobs.filter(j => j.status === 'awaiting_payment');
+  if (s.manualConfirm && waiting.some(j => !seenWaiting.has(j.id)) && !first) beep();
+  waiting.forEach(j => seenWaiting.add(j.id));
+  $('rows').innerHTML = d.jobs.map(j => `<tr>
+    <td>${new Date(j.created).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</td><td><b>${j.code}</b></td>
+    <td>${esc(j.name)}</td><td>${j.pages}</td><td>${j.color ? 'Colour' : 'B&W'}</td><td>${j.copies}</td>
+    <td>${j.payable ? '₹' + j.payable : '-'}</td>
+    <td class="${j.status === 'printed' ? 'ok' : j.status === 'print_failed' ? 'err' : ''}">${label[j.status] || j.status}${j.error ? ' (' + esc(j.error) + ')' : ''}</td>
+    <td>${['awaiting_payment','expired'].includes(j.status) ? `<button class="btn ghost small" onclick="act('${j.id}','mark-paid','Mark this order as paid and print it?')">Mark paid</button>` : ''}
+        ${['printed','print_failed'].includes(j.status) ? `<button class="btn ghost small" onclick="act('${j.id}','reprint')">Reprint</button>` : ''}</td></tr>`).join('')
+    || '<tr><td colspan="9" class="note">No orders yet.</td></tr>';
+  $('unmatchedCard').classList.toggle('hidden', !d.unmatched.length);
+  $('unmatched').innerHTML = d.unmatched.map(p => `<tr><td>${new Date(p.created).toLocaleString()}</td><td>${p.amount ? '₹' + p.amount : ''}</td><td>${esc(p.text)}</td></tr>`).join('');
+}
+async function act(id, what, ask) {
+  if (ask && !confirm(ask)) return;
+  const r = await fetch('/api/me/jobs/' + id + '/' + what, { method: 'POST' });
+  const d = await r.json(); if (!r.ok) alert(d.error);
+  load();
+}
+$('settings').onsubmit = async e => {
+  e.preventDefault();
+  const r = await fetch('/api/me/settings', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(Object.assign(Object.fromEntries(new FormData(e.target)), { manualConfirm: e.target.manualConfirm.checked })) });
+  const d = await r.json();
+  $('sMsg').textContent = r.ok ? 'Saved.' : d.error;
+  $('sMsg').className = r.ok ? 'note ok' : 'err';
+  load();
+};
+document.querySelectorAll('[data-key]').forEach(b => b.onclick = async () => {
+  if (!confirm('Make a new key? The old device will stop working until you paste the new key.')) return;
+  await fetch('/api/me/new-key/' + b.dataset.key, { method: 'POST' }); load();
+});
+$('logout').onclick = async () => { await fetch('/api/logout', { method: 'POST' }); location.href = '/'; };
+load(); setInterval(load, 5000);
+</script>
+</body>
+</html>

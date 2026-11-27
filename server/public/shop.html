@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q-Printer</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="wrap">
+  <h1 id="shop">Q-Printer</h1>
+  <div class="sub">Upload, pay and collect your print</div>
+  <div id="offline" class="warn hidden">The shop printer is offline right now. You can upload, but payment opens only when the printer is online.</div>
+
+  <div class="card" id="s1">
+    <div class="step">Step 1 of 4, upload file</div>
+    <label class="file" for="file" id="fileLabel">Tap to choose a file<br><small>PDF, JPG or PNG</small></label>
+    <input type="file" id="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
+    <div class="err" id="e1"></div>
+  </div>
+
+  <div class="card hidden" id="s2">
+    <div class="step">Step 2 of 4, select format</div>
+    <div id="fileInfo" class="note" style="margin:0 0 12px"></div>
+    <div>Paper size</div>
+    <div class="row"><div class="opt on">A4</div></div>
+    <div>Print type</div>
+    <div class="row">
+      <div class="opt on" id="bw">Black &amp; White<small id="bwPrice"></small></div>
+      <div class="opt" id="cl">Colour<small id="clPrice"></small></div>
+    </div>
+    <div>Copies</div>
+    <div class="copies"><button id="minus">-</button><span id="copies">1</span><button id="plus">+</button></div>
+    <button class="btn" id="toConfirm">Next</button>
+  </div>
+
+  <div class="card hidden" id="s3">
+    <div class="step">Step 3 of 4, confirm</div>
+    <table class="sum">
+      <tr><td>File</td><td id="cName"></td></tr>
+      <tr><td>Pages</td><td id="cPages"></td></tr>
+      <tr><td>Paper</td><td>A4</td></tr>
+      <tr><td>Type</td><td id="cType"></td></tr>
+      <tr><td>Copies</td><td id="cCopies"></td></tr>
+      <tr class="total"><td>Total</td><td id="cTotal"></td></tr>
+    </table>
+    <button class="btn" id="confirmBtn">Confirm and pay</button>
+    <button class="btn ghost" id="back">Change format</button>
+    <div class="err" id="e3"></div>
+  </div>
+
+  <div class="card hidden center" id="sPay">
+    <div class="step">Payment</div>
+    <div>Pay exactly</div>
+    <div class="amount" id="payAmt"></div>
+    <div class="note" style="margin-top:0">The extra paise help us find your payment. Please do not change the amount.</div>
+    <a class="btn" id="upiBtn">Pay with UPI app</a>
+    <div class="note">Or scan with any UPI app:</div>
+    <img id="upiQr" width="200" height="200" alt="UPI QR">
+    <div class="note">To: <b id="payee"></b><br><code id="upiId"></code></div>
+    <div id="payStatus" style="margin-top:12px;font-weight:600">Waiting for your payment...</div>
+    <div class="note" id="timer"></div>
+    <div class="note">Printing starts automatically once your payment is received.</div>
+  </div>
+
+  <div class="card hidden center" id="s4">
+    <div class="step">Step 4 of 4, print</div>
+    <div class="ok">Payment received. Your order code</div>
+    <div class="big" id="code"></div>
+    <div id="pStatus" style="font-weight:600">Sending to printer...</div>
+    <div class="note">Show this code at the counter if needed.</div>
+    <button class="btn ghost" onclick="location.reload()">Print another file</button>
+  </div>
+
+  <div class="card hidden center" id="sExpired">
+    <div class="err">Time is up and no payment was received.</div>
+    <div class="note">If you already paid, show your payment to the shop owner with code <b id="expCode"></b>.</div>
+    <button class="btn" id="retry">Try paying again</button>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const slug = location.pathname.split('/').filter(Boolean)[1];
+let shop = {}, jobId = null, pages = 0, fileName = '', color = false, copies = 1, poll = null;
+const sections = ['s1','s2','s3','sPay','s4','sExpired'];
+function show(id) { sections.forEach(s => $(s).classList.toggle('hidden', s !== id)); }
+const rs = v => '₹' + v;
+
+async function loadShop() {
+  const r = await fetch('/api/shop/' + slug);
+  if (!r.ok) { $('shop').textContent = 'Shop not found'; $('s1').classList.add('hidden'); return; }
+  shop = await r.json();
+  $('shop').textContent = shop.name; document.title = shop.name + ', Q-Printer';
+  $('bwPrice').textContent = rs(shop.priceBw) + ' / page';
+  $('clPrice').textContent = rs(shop.priceColor) + ' / page';
+  $('offline').classList.toggle('hidden', shop.ready);
+}
+loadShop();
+
+$('file').onchange = async () => {
+  const f = $('file').files[0]; if (!f) return;
+  $('e1').textContent = '';
+  if (f.size > shop.maxFileMB * 1048576) { $('e1').textContent = 'File too large. Max ' + shop.maxFileMB + ' MB.'; return; }
+  $('fileLabel').textContent = 'Uploading ' + f.name + '...';
+  const fd = new FormData(); fd.append('file', f);
+  try {
+    const r = await fetch('/api/shop/' + slug + '/upload', { method: 'POST', body: fd });
+    const d = await r.json(); if (!r.ok) throw new Error(d.error);
+    jobId = d.jobId; pages = d.pages; fileName = d.name;
+    $('fileInfo').textContent = fileName + ', ' + pages + (pages === 1 ? ' page' : ' pages');
+    show('s2');
+  } catch (e) {
+    $('e1').textContent = e.message || 'Upload failed. Try again.';
+    $('fileLabel').innerHTML = 'Tap to choose a file<br><small>PDF, JPG or PNG</small>'; $('file').value = '';
+  }
+};
+$('bw').onclick = () => { color = false; $('bw').classList.add('on'); $('cl').classList.remove('on'); };
+$('cl').onclick = () => { color = true; $('cl').classList.add('on'); $('bw').classList.remove('on'); };
+$('minus').onclick = () => { copies = Math.max(1, copies - 1); $('copies').textContent = copies; };
+$('plus').onclick = () => { copies = Math.min(shop.maxCopies, copies + 1); $('copies').textContent = copies; };
+$('toConfirm').onclick = () => {
+  $('cName').textContent = fileName.length > 22 ? fileName.slice(0, 20) + '...' : fileName;
+  $('cPages').textContent = pages; $('cType').textContent = color ? 'Colour' : 'Black & White';
+  $('cCopies').textContent = copies;
+  $('cTotal').textContent = rs((pages * copies * parseFloat(color ? shop.priceColor : shop.priceBw)).toFixed(2));
+  $('e3').textContent = ''; show('s3');
+};
+$('back').onclick = () => show('s2');
+
+async function order() {
+  $('confirmBtn').disabled = true; $('e3').textContent = '';
+  try {
+    const r = await fetch('/api/jobs/' + jobId + '/order', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ color, copies }) });
+    const d = await r.json(); if (!r.ok) throw new Error(d.error);
+    $('payAmt').textContent = rs(d.job.payable);
+    $('upiBtn').href = d.upiLink;
+    $('upiQr').src = '/api/jobs/' + jobId + '/upi-qr.png?' + Date.now();
+    $('payee').textContent = d.payee; $('upiId').textContent = d.upiId;
+    $('payStatus').textContent = 'Waiting for your payment...';
+    show('sPay'); watch(d.job.expires);
+  } catch (e) { $('e3').textContent = e.message; show('s3'); }
+  $('confirmBtn').disabled = false;
+}
+$('confirmBtn').onclick = order;
+$('retry').onclick = order;
+
+function watch(expires) {
+  clearInterval(poll);
+  poll = setInterval(async () => {
+    const left = Math.max(0, Math.round((expires - Date.now()) / 1000));
+    $('timer').textContent = left ? 'Time left: ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') : '';
+    const j = await fetch('/api/jobs/' + jobId).then(r => r.json()).catch(() => null);
+    if (!j) return;
+    if (['paid','printing','printed','print_failed'].includes(j.status)) {
+      $('code').textContent = j.code; show('s4');
+      $('pStatus').textContent = j.status === 'printed' ? 'Printed. Please collect your pages.'
+        : j.status === 'print_failed' ? 'Printer problem. Please show your code at the counter.' : 'Printing...';
+      if (['printed','print_failed'].includes(j.status)) clearInterval(poll);
+    } else if (j.status === 'expired') {
+      $('expCode').textContent = j.code; show('sExpired');
+      // keep checking for a late payment
+    }
+  }, 2500);
+}
+</script>
+</body>
+</html>
