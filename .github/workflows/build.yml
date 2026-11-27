@@ -1,0 +1,66 @@
+name: Build Q-Printer
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack uploaded source zip
+        run: |
+          if [ -f q-printer-source.zip ]; then
+            rm -rf /tmp/src && mkdir /tmp/src
+            unzip -q -o q-printer-source.zip -d /tmp/src
+            git rm -q q-printer-source.zip
+            cp -r /tmp/src/q-printer/. .
+            git config user.name "Q-Printer Bot"
+            git config user.email "q-printer-bot@users.noreply.github.com"
+            git add -A
+            git commit -q -m "Unpack Q-Printer source"
+            git push
+          fi
+
+      - name: Check phone app exists
+        id: chk
+        run: if [ -f phone-app/settings.gradle.kts ]; then echo "ok=true" >> $GITHUB_OUTPUT; fi
+
+      - uses: actions/setup-java@v4
+        if: steps.chk.outputs.ok == 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        if: steps.chk.outputs.ok == 'true'
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.chk.outputs.ok == 'true'
+        with:
+          gradle-version: '8.9'
+      - name: Build phone app (APK)
+        if: steps.chk.outputs.ok == 'true'
+        working-directory: phone-app
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Rename APK
+        if: steps.chk.outputs.ok == 'true'
+        run: cp phone-app/app/build/outputs/apk/debug/app-debug.apk Q-Printer-Pay-Check.apk
+      - uses: actions/upload-artifact@v4
+        if: steps.chk.outputs.ok == 'true'
+        with:
+          name: q-printer-pay-check-apk
+          path: Q-Printer-Pay-Check.apk
+      - name: Publish download link
+        if: steps.chk.outputs.ok == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: phone-app-latest
+          name: Q-Printer Pay Check app (latest)
+          body: Install this APK on the shop owner's phone that receives UPI payments.
+          files: Q-Printer-Pay-Check.apk
+          make_latest: true
